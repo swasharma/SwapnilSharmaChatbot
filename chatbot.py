@@ -20,7 +20,7 @@ load_dotenv(dotenv_path=env_path)
 st.set_page_config(page_title="AI Chatbot", page_icon="🤖", layout="centered")
 st.title("🤖 AI Chatbot")
 st.caption("Powered by Google Gemini (Free) — ask me anything!")
-
+api_key = os.getenv("GOOGLE_API_KEY")
 # Session state — chat history
 # ---------------------------------------------------------------------------
 if "messages" not in st.session_state:
