@@ -1,14 +1,14 @@
 """
-Streamlit Chatbot powered by Google Gemini (Free)
+Streamlit Chatbot powered by Google Gemini (Free) — REST API version
 Run with: streamlit run chatbot.py
 """
 
 import os
 from pathlib import Path
 
+import requests
 import streamlit as st
 from dotenv import load_dotenv
-import google.generativeai as genai
 
 # Load .env from the same directory as this script
 env_path = Path(__file__).resolve().parent / ".env"
@@ -27,13 +27,12 @@ st.caption("Powered by Google Gemini (Free) — ask me anything!")
 with st.sidebar:
     st.header("⚙️ Settings")
 
-    # API key: prefer env-var, fall back to sidebar input
     api_key = os.getenv("GOOGLE_API_KEY", "")
     api_key_input = st.text_input(
         "Google Gemini API Key",
         value=api_key,
         type="password",
-        placeholder="AIza...",
+        placeholder="Your API key...",
         help="Get a free key at https://aistudio.google.com/apikey",
     )
     if api_key_input:
@@ -41,7 +40,7 @@ with st.sidebar:
 
     model_name = st.selectbox(
         "Model",
-        options=["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
+        options=["gemini-3.5-flash-lite", "gemini-3.8-flash"],
         index=0,
     )
 
@@ -51,7 +50,6 @@ with st.sidebar:
         max_value=2.0,
         value=0.7,
         step=0.1,
-        help="Higher values make output more random; lower values more deterministic.",
     )
 
     system_prompt = st.text_area(
@@ -77,6 +75,39 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
+
+# ---------------------------------------------------------------------------
+# Gemini REST API call
+# ---------------------------------------------------------------------------
+def call_gemini(api_key, model, messages, system_prompt, temperature):
+    """Call Gemini API via REST endpoint."""
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
+        f":generateContent?key={api_key}"
+    )
+
+    # Build contents in Gemini format
+    contents = []
+    for msg in messages:
+        role = "user" if msg["role"] == "user" else "model"
+        contents.append({"role": role, "parts": [{"text": msg["content"]}]})
+
+    payload = {
+        "contents": contents,
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "generationConfig": {"temperature": temperature},
+    }
+
+    resp = requests.post(url, json=payload, timeout=60)
+
+    if resp.status_code != 200:
+        error_msg = resp.json().get("error", {}).get("message", resp.text)
+        raise Exception(f"{resp.status_code} — {error_msg}")
+
+    data = resp.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
 # ---------------------------------------------------------------------------
 # Handle new user input
 # ---------------------------------------------------------------------------
@@ -93,28 +124,17 @@ if prompt := st.chat_input("Type your message…"):
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    # Build chat history for Gemini
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(
-        model_name=model_name,
-        system_instruction=system_prompt,
-        generation_config=genai.types.GenerationConfig(temperature=temperature),
-    )
-
-    # Convert history to Gemini format
-    gemini_history = []
-    for msg in st.session_state.messages[:-1]:  # exclude the latest user msg
-        role = "user" if msg["role"] == "user" else "model"
-        gemini_history.append({"role": role, "parts": [msg["content"]]})
-
-    chat = model.start_chat(history=gemini_history)
-
-    # Get the assistant response
+    # Get assistant response
     with st.chat_message("assistant"):
         try:
             with st.spinner("Thinking..."):
-                response = chat.send_message(prompt)
-            full_response = response.text
+                full_response = call_gemini(
+                    api_key,
+                    model_name,
+                    st.session_state.messages,
+                    system_prompt,
+                    temperature,
+                )
             st.markdown(full_response)
         except Exception as e:
             full_response = f"⚠️ Error: {e}"
